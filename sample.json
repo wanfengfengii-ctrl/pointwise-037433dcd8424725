@@ -1,0 +1,7 @@
+{
+  "open": {"round": "R", "total": 10, "stations": ["A", "B"], "beds": ["east", "west"]},
+  "grants": [
+    {"round": "R", "station": "A", "op": "GA", "liters": 7},
+    {"round": "R", "station": "B", "op": "GB", "liters": 3}
+  ]
+}
