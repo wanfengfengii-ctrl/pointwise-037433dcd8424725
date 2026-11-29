@@ -1,6 +1,7 @@
 from allocation.delivery import list_unconfirmed_deliveries
 from allocation.grants import summarize_initial_grants
 from allocation.redistribute import list_transfer_outcomes
+from switching.state import list_switches
 
 
 def check_close_readiness(connection, round_id):
@@ -10,6 +11,11 @@ def check_close_readiness(connection, round_id):
         return 'pending_transfer', grants, transfers
     if list_unconfirmed_deliveries(connection, round_id):
         return 'pending_delivery', grants, transfers
+    for switch in list_switches(connection, round_id):
+        if switch['status'] == 'pending':
+            return 'pending_switch', grants, transfers
+        if switch['status'] == 'ready':
+            return 'switch_not_resumed', grants, transfers
     return None, grants, transfers
 
 

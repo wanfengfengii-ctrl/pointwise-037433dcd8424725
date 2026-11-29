@@ -1,5 +1,5 @@
 from allocation import receipts
-from outlet import balances, queue, reporting, returns
+from outlet import balances, queue, reporting, returns, switching
 from outlet.admission import begin_order
 from rounds.beds import require_station
 from rounds.capacity import parse_liters
@@ -58,7 +58,10 @@ class OutletService:
     def __init__(self, database, station):
         self.database = database
         self.station = identifier(station)
-        install(database, SCHEMA, receipts.SCHEMA, queue.SCHEMA, runs.SCHEMA, history.SCHEMA, reporting.SCHEMA)
+        install(database, SCHEMA, receipts.SCHEMA, queue.SCHEMA, runs.SCHEMA, history.SCHEMA, reporting.SCHEMA,
+                switching.SCHEMA)
+        with transaction(self.database) as connection:
+            runs._ensure_cutoff_column(connection)
 
     def dispatch(self, route, body):
         with transaction(self.database) as connection:
@@ -108,6 +111,23 @@ class OutletService:
             if route == '/_/return-receipt':
                 return _found(returns.read_return_receipt(connection, request), 'return_not_found')
             return returns.return_allowance(connection, request, lambda: reporting.require_station_writable(connection, round_id))
+        if route in ('/_/cutoff', '/_/cutoff-receipt'):
+            request = fields(body, 'round station target op run')
+            round_id, definition = self._scope(connection, request['round'], request['station'])
+            require_station(definition['stations'], request['target'])
+            if route == '/_/cutoff-receipt':
+                return _found(switching.read_cutoff_receipt(connection, request), 'cutoff_not_found')
+            return switching.cutoff_run(connection, request,
+                                        lambda: reporting.require_station_writable(connection, round_id))
+        if route in ('/_/resume', '/_/resume-receipt'):
+            request = fields(body, 'round station source op order bed limit')
+            round_id, definition = self._scope(connection, request['round'], request['station'])
+            require_station(definition['stations'], request['source'])
+            parse_liters(request['limit'])
+            if route == '/_/resume-receipt':
+                return _found(switching.read_resume_receipt(connection, request), 'resume_not_found')
+            return switching.resume_switch(connection, request,
+                                           lambda: reporting.require_station_writable(connection, round_id))
         if route in SNAPSHOT_ROUTES:
             request = fields(body, 'round station op attempt')
             self._scope(connection, request['round'], request['station'])

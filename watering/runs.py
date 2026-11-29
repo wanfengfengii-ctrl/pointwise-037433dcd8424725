@@ -8,9 +8,16 @@ CREATE TABLE IF NOT EXISTS runs (
     run TEXT NOT NULL,
     specification TEXT NOT NULL,
     stop_op TEXT,
+    cutoff_op TEXT,
     PRIMARY KEY (round_id, run)
 );
 '''
+
+
+def _ensure_cutoff_column(connection):
+    columns = {row['name'] for row in connection.execute('PRAGMA table_info(runs)')}
+    if 'cutoff_op' not in columns:
+        connection.execute('ALTER TABLE runs ADD COLUMN cutoff_op TEXT')
 
 
 @dataclass(frozen=True)
@@ -22,14 +29,27 @@ class WateringRun:
     bed: str
     limit: int
     stop_op: str | None = None
+    cutoff_op: str | None = None
+    continuation: bool = False
 
 
 def _from_row(row):
-    return WateringRun(row['round_id'], row['run'], **decode(row['specification']), stop_op=row['stop_op'])
+    specification = decode(row['specification'])
+    return WateringRun(row['round_id'], row['run'], station=specification['station'],
+                       order=specification['order'], bed=specification['bed'], limit=specification['limit'],
+                       stop_op=row['stop_op'], cutoff_op=row['cutoff_op'],
+                       continuation=specification.get('continuation', False))
 
 
 def create_run(connection, round_id, station, order, run):
     specification = {'station': station, 'order': order['order'], 'bed': order['bed'], 'limit': order['limit']}
+    connection.execute('INSERT INTO runs (round_id, run, specification) VALUES (?, ?, ?)',
+                       (round_id, run, encode(specification)))
+    return read_run(connection, round_id, run)
+
+
+def create_continuation_run(connection, round_id, station, order, bed, limit, run):
+    specification = {'station': station, 'order': order, 'bed': bed, 'limit': limit, 'continuation': True}
     connection.execute('INSERT INTO runs (round_id, run, specification) VALUES (?, ?, ?)',
                        (round_id, run, encode(specification)))
     return read_run(connection, round_id, run)
@@ -54,3 +74,8 @@ def list_active_runs(connection, round_id):
 
 def mark_stopped(connection, run, op):
     connection.execute('UPDATE runs SET stop_op = ? WHERE round_id = ? AND run = ?', (op, run.round_id, run.run))
+
+
+def mark_cutoff(connection, run, op):
+    connection.execute('UPDATE runs SET stop_op = ?, cutoff_op = ? WHERE round_id = ? AND run = ?',
+                       (op, op, run.round_id, run.run))

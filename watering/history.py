@@ -35,9 +35,14 @@ def sum_run_dispensed(events):
 def summarize_station_runs(connection, round_id):
     dispensed = 0
     committed = 0
+    continuation_committed = 0
     for run in list_runs(connection, round_id):
         spent = sum_run_dispensed(list_run_events(connection, round_id, run.run))
         dispensed += spent
         if run.stop_op is None:
-            committed += run.limit - spent
-    return {'dispensed': dispensed, 'committed': committed}
+            outstanding = run.limit - spent
+            committed += outstanding
+            if run.continuation:
+                continuation_committed += outstanding
+    return {'dispensed': dispensed, 'committed': committed,
+            'continuation_committed': continuation_committed}

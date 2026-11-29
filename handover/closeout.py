@@ -1,17 +1,21 @@
 from handover.archive import read_shift_record, store_shift_record
 from handover.readiness import check_close_readiness, collect_station_snapshots, release_station_snapshots
-from handover.totals import tally_shift_water, verify_shift_totals
+from handover.totals import build_switch_record, tally_shift_water, verify_shift_totals
 from rounds.lifecycle import mark_round_release, prepare_round_close, release_round_close, seal_round
 from rounds.rounds import read_round
 from rounds.storage import identifier, transaction
+from switching.state import list_switches
 
 
-def build_shift_record(definition, op, snapshots, grants, transfers, totals):
+def build_shift_record(definition, op, snapshots, grants, transfers, totals, switch):
     stations = [{'station': snapshot['station'], 'allowance': snapshot['allowance'],
                  'runs': snapshot['runs'], 'credits': snapshot['credits'], 'returns': snapshot['returns']}
                 for snapshot in snapshots]
-    return {'status': 'sealed', 'round': definition['round'], 'op': op, **totals,
-            'stations': stations, 'grants': grants, 'transfers': transfers}
+    record = {'status': 'sealed', 'round': definition['round'], 'op': op, **totals,
+              'stations': stations, 'grants': grants, 'transfers': transfers}
+    if switch is not None:
+        record['switch'] = switch
+    return record
 
 
 def _not_ready(round_id, op, reason):
@@ -38,6 +42,7 @@ def close_shift(database, peer, round_id, op):
         reason, grants, transfers = check_close_readiness(connection, round_id)
         if reason is not None:
             return _not_ready(round_id, op, reason)
+        switches = list_switches(connection, round_id)
         attempt, release_reason = prepare_round_close(connection, round_id, op)
     if release_reason is not None:
         return _finish_release(database, peer, definition, op, attempt, release_reason)
@@ -46,8 +51,9 @@ def close_shift(database, peer, round_id, op):
         return _not_ready(round_id, op, 'station_unconfirmed')
     if reason is None:
         totals = tally_shift_water(definition, snapshots)
-        if verify_shift_totals(definition, snapshots, grants, transfers, totals):
-            record = build_shift_record(definition, op, snapshots, grants, transfers, totals)
+        switch = build_switch_record(switches, snapshots)
+        if verify_shift_totals(definition, snapshots, grants, transfers, totals, switch):
+            record = build_shift_record(definition, op, snapshots, grants, transfers, totals, switch)
             with transaction(database) as connection:
                 if seal_round(connection, round_id, op, attempt):
                     store_shift_record(connection, record)

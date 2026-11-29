@@ -1,5 +1,6 @@
 from allocation.receipts import (list_original_receipts, match_original_request, read_original_receipt,
                                  store_original_receipt)
+from outlet.switching import switch_in_total, switch_out_total
 from rounds.capacity import parse_liters
 from rounds.http import fields
 from rounds.storage import ApiError, identifier
@@ -40,7 +41,19 @@ def read_allowance(connection, round_id):
     returned = sum(item['debited'] for item in list_return_debits(connection, round_id))
     net = credited - returned
     usage = summarize_station_runs(connection, round_id)
-    return {'net': net, **usage, 'available': net - usage['dispensed'] - usage['committed']}
+    switch_in = switch_in_total(connection, round_id)
+    switch_out = switch_out_total(connection, round_id)
+    if switch_in == 0 and switch_out == 0:
+        return {'net': net, **{key: usage[key] for key in ('dispensed', 'committed')},
+                'available': net - usage['dispensed'] - usage['committed']}
+    # The continuation run is funded by the switch-in reservation, not by ordinary water, so its
+    # outstanding commitment is added back when computing the amount open to ordinary begins.
+    reserved = switch_in - usage['continuation_committed']
+    available = (net - usage['dispensed'] - usage['committed']
+                 + usage['continuation_committed'] + reserved - switch_out)
+    return {'net': net, 'dispensed': usage['dispensed'], 'committed': usage['committed'],
+            'switch_in': switch_in, 'switch_out': switch_out, 'reserved': reserved,
+            'available': available}
 
 
 def apply_credit(connection, credit, writable):

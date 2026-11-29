@@ -21,9 +21,10 @@ class Breakpoint:
     def matches(self, route, phase, body):
         if self.used or (route, phase) != (self.route, self.phase):
             return False
-        address = body.get('source') or body.get('station') or body.get('credit', {}).get('station')
+        if not self.route.endswith('-receipt') and route.endswith('-receipt'):
+            return False
+        address = body.get('station') or body.get('source') or body.get('credit', {}).get('station')
         return self.station is None or self.station == address
-
 
 class Harness(unittest.TestCase):
     def setUp(self):

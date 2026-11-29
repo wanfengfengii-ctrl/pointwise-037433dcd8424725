@@ -1,4 +1,5 @@
 from outlet.balances import list_credits, list_return_debits, read_allowance
+from outlet.switching import list_switch_holds
 from rounds.storage import ApiError, decode, encode
 from watering.history import list_run_events
 from watering.runs import list_active_runs, list_runs
@@ -55,12 +56,19 @@ def prepare_close_snapshot(connection, request):
         return {**request, 'status': 'not_ready', 'reason': 'active_runs', 'runs': [run.run for run in active]}
     runs = []
     for run in list_runs(connection, round_id):
+        if run.cutoff_op is not None:
+            original = connection.execute('''SELECT result FROM operations
+                                           WHERE kind = 'cutoff' AND round_id = ? AND op = ?''',
+                                          (round_id, run.cutoff_op)).fetchone()
+            stop = None if original is None else decode(original['result'])
+        else:
+            stop = read_stop_receipt(connection, round_id, run.stop_op)
         runs.append({'run': run.run, 'order': run.order, 'bed': run.bed, 'limit': run.limit,
-                     'events': list_run_events(connection, round_id, run.run),
-                     'stop': read_stop_receipt(connection, round_id, run.stop_op)})
+                     'continuation': run.continuation,
+                     'events': list_run_events(connection, round_id, run.run), 'stop': stop})
     snapshot = {**request, 'status': 'ready', 'allowance': read_allowance(connection, round_id),
                 'credits': list_credits(connection, round_id), 'returns': list_return_debits(connection, round_id),
-                'runs': runs}
+                'switch_holds': list_switch_holds(connection, round_id), 'runs': runs}
     _store(connection, request, encode(snapshot))
     return snapshot
 
